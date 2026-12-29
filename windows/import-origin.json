@@ -1,0 +1,36 @@
+{
+  "baseCommit": "572a73dfbceac7d10eddac30e87a3219e4edf6d0",
+  "branch": "port/windows-x64-25",
+  "date": "2026-12-29",
+  "license": "GPL-3.0-or-later",
+  "algorithm": "SHA256",
+  "original": {
+    "engine/OpenRA.Mods.Common/Installer/WindowsImportPicker.cs": null,
+    "engine/OpenRA.Mods.Common/OpenRA.Mods.Common.csproj": "6ce540b2fe0b60d464d727b2d431eeb6fd07ba077620d13c0b13d546d9905fcc",
+    "engine/OpenRA.Mods.Common/Widgets/Logic/Installation/InstallFromSourceLogic.cs": "1097b3a9c78610c27c8215e67ceb462e3be39d509dde8a1ebc792acef3138266",
+    "engine/OpenRA.Mods.Common/Widgets/Logic/Installation/ModContentLogic.cs": "02a5acd707fb4f23f46babcbf373f66200209040536f73694c955a0801cfab6b",
+    "engine/OpenRA.Mods.Common/Widgets/Logic/Lobby/LobbyLogic.ModLibrary.cs": "80b2a156276e71e4ba5ed097a344f58f35ef30f8a49e9a1ecc26ed07edfb3ff3",
+    "engine/OpenRA.Mods.Common/Widgets/Logic/MainMenuLogic.cs": "dc7106af6c9c6a39c6c4f8cab4cbd6295d2cd68a545c5eee02e14ec81bfd1f5c"
+  },
+  "overlay": {
+    "engine/OpenRA.Mods.Common/Installer/WindowsImportPicker.cs": "fa00d8f7aaa43aff034835975b2789867a1358e7cb5259aba71a2c17629fb8f7",
+    "engine/OpenRA.Mods.Common/OpenRA.Mods.Common.csproj": "b9f3953fc78dc445b90b5aefe758757454dfa943dbf5a14c9543a3b3253b4a2f",
+    "engine/OpenRA.Mods.Common/Widgets/Logic/Installation/InstallFromSourceLogic.cs": "60a547bcaca1a63ee2a3a19fc31580b7a9b89943a54164a39b9138e8829fffea",
+    "engine/OpenRA.Mods.Common/Widgets/Logic/Installation/ModContentLogic.cs": "fc5a702a7f989425081216d9f1b4916c0dda47a33b88c13753d80f161142c898",
+    "engine/OpenRA.Mods.Common/Widgets/Logic/Lobby/LobbyLogic.ModLibrary.cs": "a76c5a5acc9e1ae2bdddd404186af8785deae1b402e2c66b59ec3ac308365b2b",
+    "engine/OpenRA.Mods.Common/Widgets/Logic/MainMenuLogic.cs": "b9e789eab92b0ac5247800c141e1e8317d75195698183f309daabb914bd471d5"
+  },
+  "patch": {
+    "windows-import-and-quit.patch": "5d7bfc8b0088bb466064f09efa76cdef4e7da5859ce2bb7ba5f42c80b90b86f2"
+  },
+  "unmodified": {
+    "engine/OpenRA.Mods.Common/Saves/snapshot-schema-v1.json": "3895b915fbca4c410d50abf5ffc535274af5bb28a4bad103941457a1b27a6009",
+    "packaging/save-snapshot-baselines/v1-initial-205.json": "096e4cd2083b27df3d609d8c2bc953a685b0ec37a4e6f5aeb6a5b3d555fb1481",
+    "packaging/save-snapshot-baselines/v1-mac22-ios231.json": "4e794ba17bb3bc8a861f0b38dd364d9250d2fbcfe042be4da06fd57e4a1737c3",
+    "packaging/save-snapshot-baselines/v1-mac24.json": "d123caaf76366acf685e1ac3084fa8389402709dc6747404c845f0a3361a6ad0",
+    "packaging/save-snapshot-baselines/v1-mac25-ios232.json": "3895b915fbca4c410d50abf5ffc535274af5bb28a4bad103941457a1b27a6009",
+    "engine/OpenRA.Game/Platform.cs": "abf34c47e23a1fe10f38b1c63f890cd71858e0a82469c85de1423340a865ce62",
+    "windows/engine/OpenRA.WindowsLauncher/Program.cs": "5cfcfa42ff3f8a809c41f37e4af7d4b05ec4b2361443ecd1d6e106cb189a8965",
+    "windows/isolate-windows-profile.patch": "185ac8fb38d487ee85719f4d25ddae22ead5a5f5979de0990e306b2a8637187d"
+  }
+}

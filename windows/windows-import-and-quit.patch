@@ -1,0 +1,352 @@
+diff --git a/engine/OpenRA.Mods.Common/Installer/WindowsImportPicker.cs b/engine/OpenRA.Mods.Common/Installer/WindowsImportPicker.cs
+new file mode 100644
+--- /dev/null
++++ b/engine/OpenRA.Mods.Common/Installer/WindowsImportPicker.cs
+@@ -0,0 +1,165 @@
++// NUKE HOUR Windows overlay, 2026-12-29. SPDX-License-Identifier: GPL-3.0-or-later
++using System;
++using System.Threading.Tasks;
++#if NUKE_HOUR_WINDOWS_PICKER
++using System.Diagnostics;
++using System.IO;
++using System.Runtime.InteropServices;
++using System.Threading;
++#endif
++
++namespace OpenRA.Mods.Common.Installer
++{
++	// The shell owns the modal UI. Only the chosen path crosses the apartment boundary.
++	internal static class WindowsImportPicker
++	{
++#if NUKE_HOUR_WINDOWS_PICKER
++		internal static bool Available => OperatingSystem.IsWindows() && Platform.CurrentPlatform == PlatformType.Windows;
++
++		const int Cancelled = unchecked((int)0x800704C7); // HRESULT_FROM_WIN32(ERROR_CANCELLED)
++		const uint FileSystemPath = 0x80058000;
++		static int active;
++
++		[Flags]
++		enum Options : uint
++		{
++			NoChangeDirectory = 0x8,
++			PickFolders = 0x20,
++			ForceFileSystem = 0x40,
++			PathMustExist = 0x800,
++			FileMustExist = 0x1000,
++			NoDereferenceLinks = 0x100000,
++			DontAddToRecent = 0x2000000
++		}
++
++		[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
++		struct FilterSpec
++		{
++			[MarshalAs(UnmanagedType.LPWStr)] public string Name;
++			[MarshalAs(UnmanagedType.LPWStr)] public string Pattern;
++		}
++
++		[ComImport, Guid("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7")]
++		class FileOpenDialog { }
++
++		// Native IModalWindow and IFileDialog slots, in shobjidl_core.h order through GetResult.
++		[ComImport, Guid("42F85136-DB7E-439C-85F1-E4075D135FC8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
++		interface IFileDialog
++		{
++			[PreserveSig] int Show(IntPtr owner);
++			void SetFileTypes(uint count, [In, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] FilterSpec[] filters);
++			void SetFileTypeIndex(uint index);
++			void GetFileTypeIndex(out uint index);
++			void Advise(IntPtr events, out uint cookie);
++			void Unadvise(uint cookie);
++			void SetOptions(Options options);
++			void GetOptions(out Options options);
++			void SetDefaultFolder(IShellItem folder);
++			void SetFolder(IShellItem folder);
++			void GetFolder(out IShellItem folder);
++			void GetCurrentSelection(out IShellItem item);
++			void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string name);
++			void GetFileName(out IntPtr name);
++			void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string title);
++			void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string label);
++			void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string label);
++			void GetResult([MarshalAs(UnmanagedType.Interface)] out IShellItem item);
++		}
++
++		[ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
++		interface IShellItem
++		{
++			void BindToHandler(IntPtr context, ref Guid handler, ref Guid iid, out IntPtr result);
++			void GetParent(out IShellItem parent);
++			void GetDisplayName(uint format, out IntPtr name);
++		}
++
++		internal static Task<string> ChooseAsync(string prompt, bool folder)
++		{
++			if (!Available || Interlocked.CompareExchange(ref active, 1, 0) != 0)
++				return Task.FromResult<string>(null);
++
++			var completion = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
++			try
++			{
++				using var game = Process.GetCurrentProcess();
++				var owner = game.MainWindowHandle;
++				if (owner == IntPtr.Zero)
++					throw new InvalidOperationException("The game window is unavailable.");
++
++				var picker = new Thread(() =>
++				{
++					string path = null;
++					Exception failure = null;
++					try { path = Show(owner, prompt, folder); }
++					catch (Exception e) { failure = e; }
++					finally { Interlocked.Exchange(ref active, 0); }
++
++					if (failure == null)
++						completion.SetResult(path);
++					else
++						completion.SetException(failure);
++				}) { Name = "NUKE HOUR file picker", IsBackground = true };
++				picker.SetApartmentState(ApartmentState.STA);
++				picker.Start();
++			}
++			catch (Exception e)
++			{
++				Interlocked.Exchange(ref active, 0);
++				completion.SetException(e);
++			}
++
++			return completion.Task;
++		}
++
++		static string Show(IntPtr owner, string prompt, bool folder)
++		{
++			var dialog = (IFileDialog)new FileOpenDialog();
++			IShellItem item = null;
++			var name = IntPtr.Zero;
++			try
++			{
++				dialog.GetOptions(out var options);
++				options |= Options.NoChangeDirectory | Options.ForceFileSystem | Options.PathMustExist |
++					Options.NoDereferenceLinks | Options.DontAddToRecent;
++				dialog.SetOptions(options | (folder ? Options.PickFolders : Options.FileMustExist));
++				dialog.SetTitle(prompt);
++				if (!folder)
++					dialog.SetFileTypes(1, new[] { new FilterSpec { Name = "NUKE HOUR Mod (*.nhmod, *.zip)", Pattern = "*.nhmod;*.zip" } });
++
++				var hr = dialog.Show(owner);
++				if (hr == Cancelled)
++					return null;
++
++				Marshal.ThrowExceptionForHR(hr);
++				dialog.GetResult(out item);
++				item.GetDisplayName(FileSystemPath, out name);
++				var path = Marshal.PtrToStringUni(name);
++				if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
++					throw new InvalidDataException("Select an existing file system location.");
++
++				path = Path.GetFullPath(path);
++				if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ||
++					(folder ? !Directory.Exists(path) : !File.Exists(path)))
++					throw new InvalidDataException("Select the original file or folder directly.");
++
++				if (!folder && !string.Equals(Path.GetExtension(path), ".nhmod", StringComparison.OrdinalIgnoreCase)
++					&& !string.Equals(Path.GetExtension(path), ".zip", StringComparison.OrdinalIgnoreCase))
++					throw new InvalidDataException("Expected .nhmod or .zip.");
++
++				return path;
++			}
++			finally
++			{
++				Marshal.FreeCoTaskMem(name);
++				if (item != null)
++					Marshal.ReleaseComObject(item);
++				Marshal.ReleaseComObject(dialog);
++			}
++		}
++#else
++		internal static bool Available => false;
++		internal static Task<string> ChooseAsync(string prompt, bool folder) => Task.FromResult<string>(null);
++#endif
++	}
++}
+diff --git a/engine/OpenRA.Mods.Common/OpenRA.Mods.Common.csproj b/engine/OpenRA.Mods.Common/OpenRA.Mods.Common.csproj
+--- a/engine/OpenRA.Mods.Common/OpenRA.Mods.Common.csproj
++++ b/engine/OpenRA.Mods.Common/OpenRA.Mods.Common.csproj
+@@ -1,4 +1,7 @@
+ ﻿<Project Sdk="Microsoft.NET.Sdk">
++  <PropertyGroup Condition="'$(TargetPlatform)' == 'win-x64' And '$(MSBuildRuntimeType)' != 'Mono'">
++    <DefineConstants>$(DefineConstants);NUKE_HOUR_WINDOWS_PICKER</DefineConstants>
++  </PropertyGroup>
+   <ItemGroup>
+     <ProjectReference Include="..\OpenRA.Game\OpenRA.Game.csproj">
+       <Private>False</Private>
+diff --git a/engine/OpenRA.Mods.Common/Widgets/Logic/Installation/InstallFromSourceLogic.cs b/engine/OpenRA.Mods.Common/Widgets/Logic/Installation/InstallFromSourceLogic.cs
+--- a/engine/OpenRA.Mods.Common/Widgets/Logic/Installation/InstallFromSourceLogic.cs
++++ b/engine/OpenRA.Mods.Common/Widgets/Logic/Installation/InstallFromSourceLogic.cs
+@@ -178,9 +178,34 @@
+ 			ShowProgressbar(prompt, () => prompt);
+ 			ShowBackOnly();
+ 
+-			new Task(() =>
+-			{
+-				var selectedDirectory = MacOSDirectorySourceResolver.ChooseDirectory(prompt);
++			if (WindowsImportPicker.Available)
++			{
++				WindowsImportPicker.ChooseAsync(prompt, folder: true).ContinueWith(selection =>
++				{
++					var failure = selection.Exception?.GetBaseException();
++					if (failure == null)
++					{
++						ProcessDirectory(selection.IsCanceled ? null : selection.Result);
++						return;
++					}
++
++					Log.Write("install", failure.ToString());
++					Game.RunAfterTick(() =>
++					{
++						if (!IsCurrentOperation(operation))
++							return;
++
++						ShowMessage(FluentProvider.GetMessage(InstallationFailed), FluentProvider.GetMessage(CheckInstallLog));
++						ShowBackRetry(ChooseContentSource);
++					});
++				}, TaskScheduler.Default);
++				return;
++			}
++
++			new Task(() => ProcessDirectory(MacOSDirectorySourceResolver.ChooseDirectory(prompt))).Start();
++
++			void ProcessDirectory(string selectedDirectory)
++			{
+ 				if (!IsCurrentOperation(operation))
+ 					return;
+ 
+@@ -213,7 +238,7 @@
+ 					ShowMessage(prompt, FluentProvider.GetMessage(SelectedDirectoryInvalid));
+ 					ShowBackRetry(ChooseContentSource);
+ 				});
+-			}).Start();
++			}
+ 		}
+ 
+ 		void DetectContentSources()
+diff --git a/engine/OpenRA.Mods.Common/Widgets/Logic/Installation/ModContentLogic.cs b/engine/OpenRA.Mods.Common/Widgets/Logic/Installation/ModContentLogic.cs
+--- a/engine/OpenRA.Mods.Common/Widgets/Logic/Installation/ModContentLogic.cs
++++ b/engine/OpenRA.Mods.Common/Widgets/Logic/Installation/ModContentLogic.cs
+@@ -13,6 +13,7 @@
+ using System.Collections.Generic;
+ using System.IO;
+ using System.Linq;
++using OpenRA.Mods.Common.Installer;
+ using OpenRA.Widgets;
+ 
+ namespace OpenRA.Mods.Common.Widgets.Logic
+@@ -104,13 +105,15 @@
+ 
+ 			var chooseSourceButton = panel.Get<ButtonWidget>("CHOOSE_SOURCE_BUTTON");
+ 			chooseSourceButton.Bounds.Y += headerHeight;
+-			var isMacOS = Platform.CurrentPlatform == PlatformType.OSX;
+-			chooseSourceButton.IsVisible = () => isMacOS && sourceAvailable;
+-			if (isMacOS)
++			var canChooseDirectory = Platform.CurrentPlatform == PlatformType.OSX ||
++				(WindowsImportPicker.Available && sources.Values.Any(source => source.Type.Value == "MacOSDirectory"));
++			chooseSourceButton.IsVisible = () => canChooseDirectory && sourceAvailable;
++			if (canChooseDirectory)
+ 			{
+ 				sourceButton.Bounds.X = 185;
+ 				sourceButton.Bounds.Width = 140;
+-				var chooseText = FluentProvider.GetMessage(ChooseInstallationDirectory);
++				var chooseText = WindowsImportPicker.Available && FluentProvider.CurrentLanguage.StartsWith("en", StringComparison.OrdinalIgnoreCase)
++					? "Choose folder…" : FluentProvider.GetMessage(ChooseInstallationDirectory);
+ 				chooseSourceButton.GetText = () => chooseText;
+ 				var automaticSearchText = FluentProvider.GetMessage(AutomaticSearch);
+ 				sourceButton.GetText = () => automaticSearchText;
+diff --git a/engine/OpenRA.Mods.Common/Widgets/Logic/Lobby/LobbyLogic.ModLibrary.cs b/engine/OpenRA.Mods.Common/Widgets/Logic/Lobby/LobbyLogic.ModLibrary.cs
+--- a/engine/OpenRA.Mods.Common/Widgets/Logic/Lobby/LobbyLogic.ModLibrary.cs
++++ b/engine/OpenRA.Mods.Common/Widgets/Logic/Lobby/LobbyLogic.ModLibrary.cs
+@@ -5,6 +5,7 @@
+ using System.IO;
+ using System.Threading.Tasks;
+ using OpenRA.Mods;
++using OpenRA.Mods.Common.Installer;
+ using OpenRA.Primitives;
+ using OpenRA.Widgets;
+ 
+@@ -67,6 +68,8 @@
+ 				var selectableCount = choices.Count;
+ 				if (Platform.CurrentPlatform == PlatformType.OSX)
+ 					choices.Add(new DropDownOption { Title = PosterText("import-mod"), IsSelected = () => false, OnClick = ImportMacMod });
++				else if (WindowsImportPicker.Available)
++					choices.Add(new DropDownOption { Title = PosterText("import-mod"), IsSelected = () => false, OnClick = ImportWindowsMod });
+ 				else if (Platform.IsIOS)
+ 					choices.Add(new DropDownOption { Title = PosterText("manage-import-mod"), IsSelected = () => false, OnClick = () => Game.OpenContentManagement() });
+ 				if (posterRoot != null && PosterScene)
+@@ -84,6 +87,49 @@
+ 				});
+ 			}));
+ 		}
++		bool CanImportWindowsMod() => !disposed && WindowsImportPicker.Available && modLibraryButton != null &&
++			!modLibraryButton.IsDisabled() && !orderManager.RoomMods.Missing;
++
++		void ImportWindowsMod()
++		{
++			if (!CanImportWindowsMod())
++				return;
++
++			var prompt = PosterText("import-mod");
++			var chinese = FluentProvider.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
++			modLibraryReading = true;
++			WindowsImportPicker.ChooseAsync(prompt, folder: false).ContinueWith(selection => Game.RunAfterTick(() =>
++			{
++				modLibraryReading = false;
++				var failure = selection.Exception?.GetBaseException();
++				if (!CanImportWindowsMod() || selection.IsCanceled)
++					return;
++
++				if (failure != null)
++				{
++					TextNotificationsManager.AddSystemLine((chinese ? "选择文件失败 " : "File selection failed ") + failure.Message);
++					return;
++				}
++
++				var path = selection.Result;
++				if (string.IsNullOrEmpty(path))
++					return;
++
++				modLibraryReading = true;
++				ModIoQueue.Run(() => ModPackageLibrary.Import(Platform.SupportDir, path)).ContinueWith(import => Game.RunAfterTick(() =>
++				{
++					modLibraryReading = false;
++					var error = import.Exception?.GetBaseException();
++					if (disposed || import.IsCanceled)
++						return;
++
++					TextNotificationsManager.AddSystemLine(error != null
++						? (chinese ? "导入失败 " : "Import failed ") + error.Message
++						: (chinese ? "已导入 " : "Imported ") + ModPackageDisplayName.Resolve(import.Result.Name, FluentProvider.CurrentLanguage));
++				}), TaskScheduler.Default);
++			}), TaskScheduler.Default);
++		}
++
+ 		void ImportMacMod()
+ 		{
+ 			if (Platform.CurrentPlatform != PlatformType.OSX || modLibraryReading) return;
+diff --git a/engine/OpenRA.Mods.Common/Widgets/Logic/MainMenuLogic.cs b/engine/OpenRA.Mods.Common/Widgets/Logic/MainMenuLogic.cs
+--- a/engine/OpenRA.Mods.Common/Widgets/Logic/MainMenuLogic.cs
++++ b/engine/OpenRA.Mods.Common/Widgets/Logic/MainMenuLogic.cs
+@@ -328,7 +328,7 @@
+ 			var replayButton = mainMenu.GetOrNull<ButtonWidget>("REPLAYS_BUTTON");
+ 			var quitButton = replayButton ?? mainMenu.Get<ButtonWidget>("QUIT_BUTTON");
+ 			quitButton.Visible = true;
+-			var desktopQuit = Platform.CurrentPlatform == PlatformType.OSX && !Platform.IsIOS;
++			var desktopQuit = Platform.CurrentPlatform is PlatformType.OSX or PlatformType.Windows;
+ 			if (desktopQuit)
+ 				quitButton.GetText = () => FluentProvider.GetMessage("button-quit");
+ 			if (replayButton != null && !desktopQuit)
+@@ -456,6 +456,7 @@
+ 				if (desktopQuit && secondaryQuit != null)
+ 					secondaryQuit.GetText = () => FluentProvider.GetMessage("button-quit");
+ 				if (secondaryReplay != null && !desktopQuit) secondaryQuit.OnClick = OpenGameRecommendationsPanel;
++				else if (secondaryQuit != null && Platform.CurrentPlatform == PlatformType.Windows) secondaryQuit.OnClick = quitButton.OnClick;
+ 				else if (secondaryQuit != null) secondaryQuit.OnClick = Game.Exit;
+ 				ConfigureRasterWordmark(secondaryThanks, "thanks");
+ 				ConfigureRasterWordmark(secondaryAbout, "about");

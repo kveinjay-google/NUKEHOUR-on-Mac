@@ -1,0 +1,100 @@
+--- a/packaging/audit_save_compatibility.py
++++ b/packaging/audit_save_compatibility.py
+@@ -1,7 +1,9 @@
+ #!/usr/bin/env python3
+ """Check durable save identities against retained release schemas and packaged IL."""
+ import argparse
+-import fcntl
++from contextlib import contextmanager
++import errno
++import time
+ import hashlib
+ import json
+ import os
+@@ -276,6 +278,45 @@
+             "resourceTypes": len(schema["resourceTypes"])}
+ 
+ 
++# NUKE HOUR QA, 2026-12-29. Windows uses the same 1-byte region for all builders.
++@contextmanager
++def build_lock(path):
++    with path.open("a+b") as handle:
++        if os.name == "nt":
++            import msvcrt
++            handle.seek(0)
++            deadline = time.monotonic() + 150
++            while True:
++                try:
++                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
++                    break
++                except OSError as exc:
++                    if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK) or time.monotonic() >= deadline:
++                        raise
++                    time.sleep(0.2)
++            try:
++                yield
++            finally:
++                handle.seek(0)
++                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
++        else:
++            import fcntl
++            fcntl.flock(handle, fcntl.LOCK_EX)
++            yield
++
++
++def dotnet_host():
++    name = "dotnet.exe" if os.name == "nt" else "dotnet"
++    if os.environ.get("DOTNET_ROOT"):
++        candidate = Path(os.environ["DOTNET_ROOT"]) / name
++    else:
++        installed = shutil.which(name)
++        candidate = Path(installed) if installed else Path.home() / ".dotnet" / name
++    if not candidate.is_absolute() or not candidate.is_file():
++        raise ValueError("Set DOTNET_ROOT to the .NET SDK installation directory")
++    return candidate.resolve()
++
++
+ def inspector_environment(dotnet, cache):
+     # An MSBuild Exec task inherits the parent SDK's overrides. The inspector
+     # has its own host and SDK, which must resolve together.
+@@ -299,7 +340,7 @@
+         digest.update(source.read_bytes())
+     cache = root / ".local-build/save-schema-audit" / digest.hexdigest()[:20]
+     cache.mkdir(parents=True, exist_ok=True)
+-    dotnet = Path(os.environ.get("DOTNET_ROOT", Path.home() / ".dotnet")) / "dotnet"
++    dotnet = dotnet_host()
+     executable = cache / "bin/SaveSchemaAudit.dll"
+     env = inspector_environment(dotnet, cache)
+     temporary = cache / "tmp"
+@@ -307,8 +348,7 @@
+     if " " in str(temporary):
+         raise ValueError("Use a source path without spaces for the .NET save inspector")
+     env.update(TMPDIR=str(temporary), TMP=str(temporary), TEMP=str(temporary))
+-    with (cache / "build.lock").open("w") as lock:
+-        fcntl.flock(lock, fcntl.LOCK_EX)
++    with build_lock(cache / "build.lock"):
+         if not executable.exists():
+             command = [str(dotnet), "build", str(tool / "SaveSchemaAudit.csproj"), "-c", "Release",
+                        "-m:1", "-nodeReuse:false", "-p:UseSharedCompilation=false",
+@@ -336,7 +376,7 @@
+     candidates = [default]
+     for variable in ("IOS_DOTNET_ROOT", "DOTNET_ROOT"):
+         if os.environ.get(variable):
+-            candidates.append(Path(os.environ[variable]) / "dotnet")
++            candidates.append(Path(os.environ[variable]) / ("dotnet.exe" if os.name == "nt" else "dotnet"))
+     if shutil.which("dotnet"):
+         candidates.append(Path(shutil.which("dotnet")))
+     for candidate in dict.fromkeys(candidates):
+--- a/OpenRA.Mods.RA2/OpenRA.Mods.RA2.csproj
++++ b/OpenRA.Mods.RA2/OpenRA.Mods.RA2.csproj
+@@ -33,7 +33,9 @@
+ 	</ItemGroup>
+ 
+ 	<Target Name="CheckExistingUnitInventory" BeforeTargets="CoreCompile">
+-		<Exec Command="python3 &quot;$(MSBuildProjectDirectory)/../packaging/check_unit_inventory.py&quot;" />
++		<!-- Windows Python may be installed without a python3 alias. -->
++        <Exec Condition="'$(OS)' == 'Windows_NT'" Command="py -3 -X utf8 -B &quot;$(MSBuildProjectDirectory)/../packaging/check_unit_inventory.py&quot;" />
++        <Exec Condition="'$(OS)' != 'Windows_NT'" Command="python3 &quot;$(MSBuildProjectDirectory)/../packaging/check_unit_inventory.py&quot;" />
+ 	</Target>
+ 
+ </Project>

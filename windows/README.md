@@ -1,114 +1,58 @@
-# NUKE HOUR Windows x64 启动器移植
+# Windows x64 QA 构建与操作
 
-目标为 **Mac 1.0.25 对应的引擎版本**。本目录只有 GPL 源码、许可、补丁及核验记录，不含游戏数据。对上游启动器的修改日期为 2026-12-29，许可为 GPL-3.0-or-later，全文见 `engine/COPYING`。每个输入和改动后的 SHA-256 见 `origin.json`。已在 Mac 交叉构建 win-x64 的启动器、平台和游戏模块，核验 4 个 x64 EXE、6 个原生 DLL 以及 4 份存档兼容基线。Windows 实机启动、渲染与性能尚未验收。
+## 1. 准备本地副本
 
-## 行为和边界
-
-- 仅替换 `engine/OpenRA.WindowsLauncher/` 下三份文件并应用 `isolate-windows-profile.patch`。原有 `App.config` 保持逐字节一致。不要覆盖其他客户端的工作树。
-- `NukeHour.exe` 作为父进程，用 `ProcessStartInfo.ArgumentList` 转递参数。以 `dotnet.exe NukeHour.dll` 启动时，子进程首个参数仍为该 DLL。进程标记只在创建子进程时设置，启动游戏前清除。父进程同步等待，将实际退出码传回调用方。出错时保留 SDL 的日志、FAQ 和退出按钮，SDL 不可用时调用 Windows 原生错误框。
-- 程序目录可移动。工作目录固定为 `engine`，Mod 搜索使用相对路径，避开安装目录内的空格和逗号。启动器固定 `Game.Mod`、`Engine.EngineDir`、`Engine.SupportDir`、`Engine.ModSearchPaths`、`Engine.LaunchPath` 和 `Engine.LaunchWrapper` 的处理，忽略外部对这些参数的覆盖。其余参数逐项转发。直接运行 EXE 时登记其真实路径，托管运行时不把 dotnet.exe 登记为游戏。
-- 默认数据位于 `%LOCALAPPDATA%\NUKE HOUR`，编译时加 `-p:NukeHourWindowsQA=true` 后使用 `%LOCALAPPDATA%\NUKE HOUR QA`。请用 QA 构建和独立 Windows 测试账号进行首轮验收。升级时沿用同一档案目录，不迁移或删除旧 OpenRA 文件。
-- `Platform.OverrideSupportDir` 原本只改当前用户目录，`ExternalMods` 仍会扫描、写入或清理 OpenRA 的其他 Mod 注册目录。补丁只在 Windows 且显式开启 `NukeHour.Windows.IsolateSupport` 时，将这些目录归入同一独立档案。缺少补丁时启动器在引擎初始化前报错，防止误写。
-- 工程默认 `LauncherName=NukeHour`、`ModID=ra2`、`DisplayName=NUKE HOUR`。可指定 `LauncherIcon` 和 `FaqUrl`，默认 FAQ 延用原 `mod.config` 地址。只有显式指定 `NukeHourWindowsBuild` 才会设置 Windows 公开版构建身份。测试可省略此项，发布前核实编号、权限与服务器识别规则。
-
-## 隔离应用补丁
-
-在 Mac 先按同版公开源码包说明恢复经授权的非代码输入，移交时保留原包、清单和授权记录。Windows 使用全新工作副本，不沿用 Mac 的 bin 或 obj。以下命令在 PowerShell 7 中运行，假定当前目录为本分支根目录，并已用对应 Mac 应用恢复公开清单数据，源码就放在当前目录。需要 Git、可实际执行的 Python 3 命令 `python3`、.NET x64 SDK 8.0.423 及对应参考包。核验原始发行输入请在打补丁前完成。
+需要 Git、64 位 .NET SDK 8.0.423、Python 3.11 或更高版本和可用的 `py -3` 启动器。使用常规用户、PowerShell 7 和干净的短路径。Git 检出时保留原文件换行。构建目录须在仓库与输入目录之外，名称不含空格。预留至少 8 GB 磁盘空间。SDK 按 `global.json` 固定版本，NuGet 从受信源或缓存还原。
 
 ```powershell
-$ErrorActionPreference = 'Stop'
-$overlay = (Resolve-Path .\windows).Path
-$src = (Resolve-Path .).Path
-$record = Get-Content -Raw "$overlay\origin.json" | ConvertFrom-Json -AsHashtable
-function Test-NukeHourInput([string]$Path, [string]$Expected) {
-    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash -ne $Expected) {
-        throw "SHA256 mismatch $Path"
-    }
-}
-foreach ($file in $record.overlay.Keys) {
-    Test-NukeHourInput "$overlay\$file" $record.overlay[$file]
-}
-Set-Location -LiteralPath $src
-$platform = 'engine/OpenRA.Game/Platform.cs'
-Test-NukeHourInput $platform $record.original[$platform]
-if (Test-Path .\engine\OpenRA.WindowsLauncher) { throw 'Use a fresh public source copy' }
-git apply --check "$overlay\isolate-windows-profile.patch"
-if ($LASTEXITCODE -ne 0) { throw 'Patch check failed' }
-git apply "$overlay\isolate-windows-profile.patch"
-if ($LASTEXITCODE -ne 0) { throw 'Patch failed' }
-Test-NukeHourInput $platform $record.patchedPlatform
-Copy-Item -LiteralPath "$overlay\engine\OpenRA.WindowsLauncher" -Destination .\engine -Recurse
-foreach ($file in $record.overlay.Keys) {
-    if ($file.StartsWith('engine/')) { Test-NukeHourInput $file $record.overlay[$file] }
-}
+git -c core.autocrlf=false clone --single-branch --branch port/windows-x64-25 https://github.com/kveinjay-google/NUKEHOUR-on-Mac.git NH25
+if ($LASTEXITCODE -ne 0) { throw 'Clone failed' }
+Set-Location NH25
+git config --local core.autocrlf false
+git status --short --branch
+git log -1 --format='%H %s'
+git switch -c dev/windows-x64-qa
+if ($LASTEXITCODE -ne 0) { throw 'Use a fresh worktree' }
+py -3 --version
+dotnet --version
+dotnet --list-runtimes
 ```
 
-## 构建最小 QA 入口
+另备有权使用的 1.0.25（25）PublicClean 本地数据。以下两种方式任选其一。不要把商业游戏目录、个人存档或私有开发目录当作构建输入。
 
-以下为原版本兼容性验证命令，采用依赖框架的 win-x64 入口。原项目目标是 net6.0。需要事先在隔离测试机确认兼容的运行时和 NuGet 来源，公开发行前须另测受支持的运行时。不能把 Mac 的运行时设置推断为 Windows 已经通过。不要使用裁剪、单文件或 Native AOT。每个工程串行构建，单次最多 30 分钟，保留日志。若 `python3` 仅为商店别名，先提供有效解释器，保留库存检查。
+- 在 Mac 上按[原包说明](../README.md)执行 `rebuild.py --restore`。将本人有权在测试机使用的、由 `release-inputs.json` 的 `data` 列出的 2,306 项数据按原相对路径放到独立输入目录。例中为 `D:\NHdata25`。构建脚本仅读取这份清单的数据，不从该目录加载代码。
+- 如果已有经授权、在本地完整展开的同版 PublicClean 应用，可将下面的 `--inputs D:\NHdata25` 换为 `--app 'D:\Reference\NUKE HOUR.app'`。脚本检查 Info.plist 版本，每份输入核对长度与哈希。此备选路径尚待实测。切勿在 Windows 启动 Mac 应用或复制其平台库。
+
+## 2. 构建
 
 ```powershell
-if ((dotnet --version) -ne '8.0.423') { throw 'Unexpected SDK' }
-python3 --version
-if ($LASTEXITCODE -ne 0) { throw 'Python 3 required' }
-$env:DOTNET_PROCESSOR_COUNT = '2'
-$bin = Join-Path $src 'engine\bin'
-$common = @('-c','Release','-r','win-x64','--self-contained','false','-m:1',
-    '-nodeReuse:false','-p:TargetPlatform=win-x64','-p:AppendRuntimeIdentifierToOutputPath=false','-p:RollForward=Major','-p:UseSharedCompilation=false',
-    '-p:BuildInParallel=false','-p:RestoreDisableParallel=true','-p:NukeHourWindowsQA=true',
-    "-p:NukeHourEngineOutputPath=$bin")
-$projects = @(
-    'OpenRA.Mods.RA2/OpenRA.Mods.RA2.csproj',
-    'engine/OpenRA.Mods.D2k/OpenRA.Mods.D2k.csproj',
-    'engine/OpenRA.Platforms.Default/OpenRA.Platforms.Default.csproj',
-    'engine/OpenRA.Launcher/OpenRA.Launcher.csproj',
-    'engine/OpenRA.Server/OpenRA.Server.csproj',
-    'engine/OpenRA.Utility/OpenRA.Utility.csproj',
-    'engine/OpenRA.WindowsLauncher/OpenRA.WindowsLauncher.csproj'
-)
-foreach ($project in $projects) {
-    $info = [Diagnostics.ProcessStartInfo]::new((Get-Command dotnet.exe).Source)
-    $info.UseShellExecute = $false
-    $info.WorkingDirectory = $src
-    $log = [IO.Path]::GetFileNameWithoutExtension($project) + '.build.log'
-    foreach ($arg in (@('build',$project) + $common + @("-flp:logfile=$log"))) {
-        $info.ArgumentList.Add($arg)
-    }
-    $proc = [Diagnostics.Process]::Start($info)
-    try {
-        if (-not $proc.WaitForExit(1800000)) {
-            $proc.Kill($true)
-            $proc.WaitForExit()
-            throw "Build timeout $project"
-        }
-        if ($proc.ExitCode -ne 0) { throw "Build failed $project" }
-    } finally { $proc.Dispose() }
-}
-Copy-Item -LiteralPath '.\engine\global mix database.dat' -Destination $bin
+py -3 -X utf8 -B .\windows\build_qa.py --inputs D:\NHdata25 --out D:\NHqa01
+if ($LASTEXITCODE -ne 0) { throw 'Inspect the last phase under D:\NHqa01\logs' }
+Get-Content D:\NHqa01\logs\saves.log
+Get-Content D:\NHqa01\logs\network.log
 ```
 
-最小构建仅检查入口和核心模块。对外分发还需依 `release-inputs.json` 补齐发行工程、公开资源转换、依赖清单、实际 Windows 文件审计和对应源代码。不要整树复制开发数据。正式包只保留获准发行的文件。
+脚本校验 `SOURCE-SHA256.txt` 的 2,498 条记录，复制到新的 `src`，检查资源清单和启动器，预检并应用三个补丁。项目按依赖顺序串行构建，限制每个工程 15 分钟。使用 Release、win-x64、TargetPlatform=win-x64 和隔离档案，保留反射与动态加载。原始 net6.0 目标已结束支持，仅复核历史兼容性。使用 6.0.36 参考包与 x64 apphost，在独立的 .NET 8 环境测试 Major 前滚。正式发行前需要迁移至受支持的框架，重跑全部基线并复核依赖的安全更新。
 
-```text
-<root>/
-  engine/
-    VERSION
-    glsl/
-    mods/common/
-    mods/common-content/
-    bin/
-      NukeHour.exe  NukeHour.dll  NukeHour.runtimeconfig.json  NukeHour.deps.json
-      OpenRA.Game.dll  OpenRA.Platforms.Default.dll  OpenRA.Mods.*.dll
-      SDL2.dll  libEGL.dll  libGLESv2.dll  freetype6.dll  soft_oal.dll  lua51.dll
-      global mix database.dat  + 其他已审核依赖
-  mods/ra2/
-  mods/ra2-content/
+脚本只暂存经过清单验证的运行数据、许可证和 57 个明确列出的程序文件。保留七项公开版转换和名称表补全。版本显示改为 Windows QA。存档和网络检查通过后才把 `pending` 重命名为 `qa`，`qa.json` 记录校验值，不代表实机通过。失败后保留日志，使用新的输出路径复测。不要提交或分发本地运行目录。
+
+## 3. 通过玩家入口测试
+
+先在独立测试账号进行交互验收。程序运行时使用 `%LOCALAPPDATA%\NUKE HOUR QA`，避免修改原 OpenRA 档案。首次用空白测试账号，随后再用复制的旧测试档覆盖升级路径。
+
+```powershell
+$exe = 'D:\NHqa01\qa\engine\bin\NukeHour.exe'
+$run = Start-Process -FilePath $exe -Wait -PassThru
+$run.ExitCode
 ```
 
-## Windows 验收
+1. 核实启动器产生一个游戏子进程、日志目录正确、程序目录可只读。另在含空格、中文和逗号的测试路径运行。复查默认 OpenRA 用户目录、系统目录和外部 Mod 注册记录未被改写。自动化短测应单独限制超时和线程，仅处理本次进程树。
+2. 在资源管理中选择安装目录，使用合法持有的本地游戏安装。基础文件要求 `ra2.mix`、`language.mix`，此公开配置还要求 `ra2md.mix`、`langmd.mix`。验证缺包、取消、完整导入、退出重启、六地形和合法自有地图。文件不会随本仓库提供。勿自行打包或上传原版数据。
+3. 从遭遇战或有权限的房间导入合法的 `.nhmod` 或带清单的 `.zip`。复测取消、损坏包、重复打开、导入时房主变更。选择文件后再次校验权限。测试两种主题下的退出取消与确认，核对退出码和进程清理。
+4. 在实机确认 SDL2、OpenGL 和 ANGLE 的可用性，实测鼠标框选、右键、滚轮与热键、输入法、失焦恢复、窗口和全屏切换、多屏与 100% 至 200% 缩放。检查音频和菜单视频回退。按[性能说明](perf/README.md)分开采样开局和密集交战。
+5. 读旧档、保存新档、重启后恢复、发出新指令并再次保存。覆盖油井、货车、迷雾矿脉、环境音、空降、侦察与轰炸、鲍里斯空袭。复测只读和占用失败后旧档与预览均保持完整。LuaScript 地图仍不支持直接存档。保留 `Saves/ra2/nukehour-storage-v1`，叠加 Mod 时核对档案指纹。四份历史基线为 205、Mac22/iOS231、Mac24、Mac25/iOS232，共 2,318 个类型、1,487 个回调及 558 个资源类型。
+6. 联机核心为 `nukehour-core-sha256-fb875f0e66dee7a5bdf88e95afe89d9a89c0af6835c31d27fc6b7a270338c0a8`。参考值为 104 份模拟规则与 236 项状态动画。先在局域网或隔离测试房验证加入、地图校验、开局、同步和断线恢复。QA 包未注册正式房主身份。不要冒用其他平台的构建号或手动改写摘要。
 
-1. 在路径带中文、空格和逗号的独立 QA 副本中，从其他工作目录启动。用 PowerShell 的 `Start-Process -FilePath "$bin\NukeHour.exe" -Wait -PassThru` 获取退出码。再次用 `& dotnet.exe "$bin\NukeHour.dll"` 运行，查看 `$LASTEXITCODE`。两种入口都应只产生一个游戏子进程，正常退出码应为 0。对自动化短测设置独立超时并监测线程数量，仅停止本次测试进程树。
-2. 使用已有 QA 录像测试带空格参数，如 `& dotnet.exe "$bin\NukeHour.dll" 'Launch.Replay=C:\QA Files\中文 测试.orarep' 'Engine.SupportDir=C:\QA Files\ignored'`。在调试器中的 `Game.InitializeAndRun` 入口确认整条录像路径仍为单一参数，SupportDir 指向 QA 目录。无录像时只核对传参与目录，不将该次记为录像通过。
-3. 在干净测试账号中核对 `%APPDATA%\OpenRA`、文档下的 OpenRA 及 `%ProgramData%\OpenRA`，启动前后的 ModMetadata 应完全一致。检查 `NUKE HOUR QA\Logs`、设置、资源、旧档读取和续存，确认普通账号无需写程序目录。验证四份存档结构基线与六地形。
-4. 在另一空白 QA 副本中故意不放平台渲染 DLL，确认错误框出现一次，日志按钮打开 QA 档案，关闭后仍返回非零码。对照子进程退出码并检查没有残留进程。再以不带隔离补丁的旧引擎副本测试，预期在扫描外部 Mod 前报错。
-5. 实机验收前仍需补齐 Windows 的手选游戏目录、Mod 选择器、菜单适配及 Windows 发行清单。范围见上级目录 `WINDOWS.md`。该改动只覆盖启动器和目录隔离。
+## 4. 发行前
+
+保留 LICENSE、engine/COPYING、上游署名、第三方声明及可对应实际构建的源码。确认 Windows 正式构建身份、权限策略、图标和数据许可。另做签名、依赖清单、干净机安装和升级、网络实测及安全检查。未完成这些步骤前只用于本地 QA。
