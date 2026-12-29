@@ -1,0 +1,22 @@
+{
+  "base": "NUKE HOUR macOS PublicClean 1.0.25 (25), engine release-20250330",
+  "sourceZipSHA256": "b84d9eb4a509f31a8a5e578ebf2255e1cbaadd8f3e411b17aae01da7415739cc",
+  "date": "2026-12-29",
+  "license": "GPL-3.0-or-later",
+  "algorithm": "SHA256",
+  "original": {
+    "engine/OpenRA.WindowsLauncher/Program.cs": "1bf9ea87342bbfe1f6896b744a4f82e1922fc19240c4349aef420efd99d7587f",
+    "engine/OpenRA.WindowsLauncher/OpenRA.WindowsLauncher.csproj": "edcaaea7506cda140d28bf14845c3e599deac58f48d02a46cf0d766a6cdd03c5",
+    "engine/OpenRA.WindowsLauncher/App.config": "613aa03fadbae392bd180126fe3867dde0a957d571d38e39b9ff9b69f09b4ec1",
+    "engine/COPYING": "e79e9c8a0c85d735ff98185918ec94ed7d175efc377012787aebcf3b80f0d90b",
+    "engine/OpenRA.Game/Platform.cs": "abf34c47e23a1fe10f38b1c63f890cd71858e0a82469c85de1423340a865ce62"
+  },
+  "overlay": {
+    "engine/OpenRA.WindowsLauncher/Program.cs": "5cfcfa42ff3f8a809c41f37e4af7d4b05ec4b2361443ecd1d6e106cb189a8965",
+    "engine/OpenRA.WindowsLauncher/OpenRA.WindowsLauncher.csproj": "d7b502c36f94f0d791bb5d7b7e120da7490d66d49fadeac2e5b8a8fa01cd38f3",
+    "engine/OpenRA.WindowsLauncher/App.config": "613aa03fadbae392bd180126fe3867dde0a957d571d38e39b9ff9b69f09b4ec1",
+    "engine/COPYING": "e79e9c8a0c85d735ff98185918ec94ed7d175efc377012787aebcf3b80f0d90b",
+    "isolate-windows-profile.patch": "185ac8fb38d487ee85719f4d25ddae22ead5a5f5979de0990e306b2a8637187d"
+  },
+  "patchedPlatform": "666941311f47f57ae2d1de9152ce1c1538b9d5f4f85ec760184c3a8d60330718"
+}

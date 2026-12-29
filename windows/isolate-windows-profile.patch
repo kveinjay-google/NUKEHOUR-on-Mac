@@ -1,0 +1,15 @@
+--- a/engine/OpenRA.Game/Platform.cs
++++ b/engine/OpenRA.Game/Platform.cs
+@@ -255,6 +255,12 @@
+ 
+ 			InitializeSupportDir();
+ 			userSupportPath = path;
++
++			// NUKE HOUR Windows overlay, 2026-12-29. Keep ExternalMods registration
++			// and stale metadata cleanup inside the explicitly selected user profile.
++			if (CurrentPlatform == PlatformType.Windows &&
++				AppContext.TryGetSwitch("NukeHour.Windows.IsolateSupport", out var isolated) && isolated)
++				legacyUserSupportPath = modernUserSupportPath = systemSupportPath = userSupportPath;
+ 		}
+ 
+ 		public static string EngineDir
